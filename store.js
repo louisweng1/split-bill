@@ -67,16 +67,18 @@ export function savePayment(id, pid, data, log) {
 
 /** 監聽整本帳，任何人一改就呼叫 cb(局部狀態)。回傳停止監聽的函式。 */
 export function watch(id, cb) {
+  // 帳本進了垃圾桶後，規則會拒絕讀取，畫面上等同找不到。
+  const failed = e => e.code === 'permission-denied' ? cb({ missing: true }) : onError(e);
   const rows = s => s.docs.map(d => ({ ...d.data({ serverTimestamps: 'estimate' }), id: d.id }));
   const stops = [
     onSnapshot(ledgerRef(id), { includeMetadataChanges: true }, s => {
       if (s.exists()) cb({ ledger: s.data({ serverTimestamps: 'estimate' }), offline: s.metadata.fromCache });
       else if (!s.metadata.fromCache) cb({ missing: true });
       else cb({ offline: true });
-    }, onError),
-    onSnapshot(sub(id, 'expenses'), s => cb({ expenses: rows(s) }), onError),
-    onSnapshot(sub(id, 'payments'), s => cb({ payments: rows(s) }), onError),
-    onSnapshot(query(sub(id, 'logs'), orderBy('at', 'desc'), limit(100)), s => cb({ logs: rows(s) }), onError),
+    }, failed),
+    onSnapshot(sub(id, 'expenses'), s => cb({ expenses: rows(s) }), failed),
+    onSnapshot(sub(id, 'payments'), s => cb({ payments: rows(s) }), failed),
+    onSnapshot(query(sub(id, 'logs'), orderBy('at', 'desc'), limit(100)), s => cb({ logs: rows(s) }), failed),
   ];
   return () => stops.forEach(f => f());
 }

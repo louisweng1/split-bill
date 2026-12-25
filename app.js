@@ -1,39 +1,15 @@
 import { firebaseConfig } from './firebase-config.js';
 import { computeExpense, balances, settle, categoryTotals, validateExpense } from './logic.js';
+import { h, local, toast } from './ui.js';
 import { CURRENCIES, loadRates } from './rates.js';
 
 const $app = document.getElementById('app');
 let store;
 
 /* ---------- 小工具 ---------- */
-// 建立元素。文字一律當純文字放入，不會被當成 HTML。
-function h(tag, props = {}, ...kids) {
-  const [name, ...cls] = tag.split('.');
-  const el = document.createElement(name);
-  if (cls.length) el.className = cls.join(' ');
-  for (const [k, v] of Object.entries(props)) {
-    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else if (k in el && !k.startsWith('aria')) el[k] = v;
-    else if (v != null) el.setAttribute(k, v);
-  }
-  el.append(...kids.flat(Infinity).filter(k => k != null && k !== false));
-  return el;
-}
-const local = {
-  get(k, d) { try { return JSON.parse(localStorage.getItem('splitbill.' + k)) ?? d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('splitbill.' + k, JSON.stringify(v)); } catch { /* 無痕模式可能不給存 */ } },
-};
 const twd = n => 'NT$' + Math.abs(n).toLocaleString('zh-TW');
 const money = (n, c) => c === 'TWD' ? twd(Math.round(n)) : c + ' ' + n.toLocaleString('zh-TW', { maximumFractionDigits: 2 });
 const today = () => new Date().toLocaleDateString('sv-SE');
-let toastTimer;
-function toast(msg) {
-  const t = document.getElementById('toast');
-  t.textContent = msg;
-  t.classList.add('on');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('on'), 3200);
-}
 async function copy(text, done) {
   try { await navigator.clipboard.writeText(text); return toast(done); } catch { /* LINE 等內建瀏覽器改用舊方法 */ }
   const t = h('textarea', { value: text, readOnly: true, style: 'position:fixed;top:0;opacity:0' });
@@ -84,7 +60,8 @@ function home() {
         err, h('button.main', {}, '建立帳本')),
       recent.length > 0 && h('section', {}, h('h2', {}, '這台裝置開過的帳本'),
         h('ul.list', {}, recent.map(r => h('li', {}, h('button.item', { onclick: () => { location.hash = r.id; } }, h('b', {}, r.name), h('span', {}, '打開')))))),
-      h('p.soft', {}, '匯率每天更新，來源：', h('a', { href: 'https://github.com/fawazahmed0/exchange-api', style: 'color:inherit' }, 'exchange-api'), '，備援：', h('a', { href: 'https://www.exchangerate-api.com', style: 'color:inherit' }, 'Rates By Exchange Rate API'))));
+      h('p.soft', {}, '匯率每天更新，來源：', h('a', { href: 'https://github.com/fawazahmed0/exchange-api', style: 'color:inherit' }, 'exchange-api'), '，備援：', h('a', { href: 'https://www.exchangerate-api.com', style: 'color:inherit' }, 'Rates By Exchange Rate API')),
+      h('p.soft', {}, h('a', { href: 'admin.html', style: 'color:inherit' }, '管理頁'))));
 }
 
 /* ---------- 帳本 ---------- */
@@ -117,7 +94,9 @@ function openLedger(id) {
     Object.assign(S, part);
     if (S.missing) {
       clearTimeout(slow);
-      return $app.replaceChildren(h('div.wait', {}, h('p', {}, '找不到這本帳，請確認連結有沒有複製完整。'), h('a', { href: '#' }, '回首頁')));
+      document.querySelectorAll('dialog').forEach(d => d.close());
+      local.set('recent', local.get('recent', []).filter(r => r.id !== id));
+      return $app.replaceChildren(h('div.wait', {}, h('p', {}, '找不到這本帳。可能是連結沒有複製完整，或帳本已經被刪除。'), h('a', { href: '#' }, '回首頁')));
     }
     if (!S.ledger || !S.expenses || !S.payments) return;
     clearTimeout(slow);
@@ -136,7 +115,7 @@ function openLedger(id) {
 }
 
 function draw() {
-  if (!S?.opened) return;
+  if (!S?.opened || S.missing) return;
   const net = balances(memberIds(true), S.expenses, S.payments);
   const mine = net[S.me] || 0;
   const focus = document.activeElement?.id;
@@ -280,7 +259,7 @@ function manageCategories() {
 
 const ACTIONS = { ledger: '建立帳本', add: '新增支出', edit: '修改支出', delete: '刪除支出', restore: '復原支出', paid: '標記已轉帳', unpaid: '取消已轉帳', member: '更新成員', category: '更新分類' };
 function viewLogs() {
-  return h('ul.list', {}, S.logs.map(l => {
+  return [h('ul.list', {}, S.logs.map(l => {
     const cur = l.before && !l.before.deleted && S.expenses.find(e => e.id === l.eid);
     return h('li.pay', {},
       h('span', {}, h('b', {}, ACTIONS[l.action] || '更新'), `　${l.title}`, h('br'),
@@ -289,7 +268,7 @@ function viewLogs() {
         store.saveExpense(S.id, l.eid, { ...l.before, deleted: false, rev: (cur.rev || 0) + 1 }, { by: S.me, action: 'restore', title: l.before.title, before: strip(cur) });
         toast('已復原到這次變更之前');
       } }, '復原'));
-  }));
+  })), h('p.soft', { style: 'margin-top:24px' }, h('a', { href: 'admin.html#' + S.id, style: 'color:inherit' }, '刪除這本帳'), '（需要管理者授權）')];
 }
 const strip = ({ id, ...e }) => e;
 

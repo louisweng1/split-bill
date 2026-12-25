@@ -1,7 +1,27 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{db}/documents {
-    // 知道帳本 ID（22 碼亂數）的人就能讀寫；任何人都不能列出所有帳本。
+    // 管理者名單。文件 ID 是小寫的 Google 帳號信箱，role 為 owner（擁有者）或 deleter（可刪除帳本）。
+    // owner 只能在 Firebase 主控台手動建立，網頁上無法把任何人變成 owner。
+    function myEmail() { return request.auth.token.email.lower(); }
+    function hasRole(roles) {
+      return request.auth != null && request.auth.token.email_verified == true
+        && exists(/databases/$(db)/documents/admins/$(myEmail()))
+        && get(/databases/$(db)/documents/admins/$(myEmail())).data.role in roles;
+    }
+    function isOwner() { return hasRole(['owner']); }
+
+    match /admins/{email} {
+      allow get: if (request.auth != null && request.auth.token.email_verified == true && email == myEmail()) || isOwner();
+      allow list: if isOwner();
+      allow create: if isOwner() && email == email.lower() && email.matches('[^@/]+@[^@/]+')
+        && request.resource.data.keys().hasOnly(['role', 'addedAt'])
+        && request.resource.data.role == 'deleter';
+      allow delete: if isOwner() && resource.data.role == 'deleter';
+    }
+
+    // 知道帳本 ID（22 碼亂數）的人就能讀寫；只有 owner 能列出所有帳本。
+    // 有 deletedAt 代表在垃圾桶，除了 owner 以外都不能讀寫。
     match /ledgers/{id} {
       function validLedger() {
         let d = request.resource.data;
@@ -10,9 +30,30 @@ service cloud.firestore {
           && d.members is map && d.members.size() > 0 && d.members.size() <= 50
           && d.get('categories', {}) is map && d.get('categories', {}).size() <= 30;
       }
-      allow get: if true;
+      function trashOnly() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deletedAt', 'deletedBy']);
+      }
+      function parent() { return /databases/$(db)/documents/ledgers/$(id); }
+      function canRead() {
+        return !exists(parent()) || !('deletedAt' in get(parent()).data) || isOwner();
+      }
+      function canWrite() { return !('deletedAt' in getAfter(parent()).data); }
+      function canPurge() { return isOwner() && 'deletedAt' in get(parent()).data; }
+
+      allow get: if resource == null || !('deletedAt' in resource.data) || isOwner();
+      allow list: if isOwner();
       allow create: if id.size() == 22 && validLedger();
-      allow update: if validLedger() && request.resource.data.createdAt == resource.data.createdAt;
+      allow update: if !('deletedAt' in resource.data) && validLedger()
+        && request.resource.data.createdAt == resource.data.createdAt;
+      // 丟進垃圾桶：owner 或被授權的人
+      allow update: if !('deletedAt' in resource.data) && trashOnly()
+        && request.resource.data.deletedAt == request.time
+        && request.resource.data.deletedBy == myEmail()
+        && hasRole(['owner', 'deleter']);
+      // 從垃圾桶復原、永久刪除：只有 owner
+      allow update: if 'deletedAt' in resource.data && trashOnly()
+        && !('deletedAt' in request.resource.data) && !('deletedBy' in request.resource.data) && isOwner();
+      allow delete: if 'deletedAt' in resource.data && isOwner();
 
       match /expenses/{eid} {
         function validExpense() {
@@ -29,8 +70,9 @@ service cloud.firestore {
             && d.parts is map && d.parts.size() <= 50
             && d.deleted is bool;
         }
-        allow read: if true;
-        allow create, update: if validExpense();
+        allow read: if canRead();
+        allow delete: if canPurge();
+        allow create, update: if canWrite() && validExpense();
       }
       match /payments/{pid} {
         function validPayment() {
@@ -40,13 +82,15 @@ service cloud.firestore {
             && d.amount is int && d.amount > 0
             && d.deleted is bool;
         }
-        allow read: if true;
-        allow create, update: if validPayment();
+        allow read: if canRead();
+        allow delete: if canPurge();
+        allow create, update: if canWrite() && validPayment();
       }
-      // 修改紀錄只能新增，不能竄改或刪除。
+      // 修改紀錄只能新增，不能竄改；只有永久刪除整本帳時才會一併清掉。
       match /logs/{lid} {
-        allow read: if true;
-        allow create: if request.resource.data.keys().hasOnly(['at', 'by', 'action', 'title', 'eid', 'before'])
+        allow read: if canRead();
+        allow delete: if canPurge();
+        allow create: if canWrite() && request.resource.data.keys().hasOnly(['at', 'by', 'action', 'title', 'eid', 'before'])
           && request.resource.data.at == request.time
           && request.resource.data.title is string && request.resource.data.title.size() <= 200;
       }
