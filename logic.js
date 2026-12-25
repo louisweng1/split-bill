@@ -54,6 +54,25 @@ export function balances(memberIds, expenses, payments) {
   return net;
 }
 
+/** 各分類的花費，由多到少，未分類（key 為空字串）排最後。person 有值時只算那個人分攤的部分。 */
+export function categoryTotals(expenses, person = '') {
+  const map = new Map();
+  for (const e of expenses) {
+    if (e.deleted) continue;
+    const { twd, shares } = computeExpense(e);
+    const amount = person ? shares[person] || 0 : twd;
+    if (!(amount > 0)) continue;
+    const key = e.category || '';
+    const row = map.get(key) || { key, amount: 0, items: [] };
+    row.amount += amount;
+    row.items.push({ expense: e, amount });
+    map.set(key, row);
+  }
+  const rows = [...map.values()].sort((a, b) => !a.key - !b.key || b.amount - a.amount);
+  for (const r of rows) r.items.sort((a, b) => b.amount - a.amount);
+  return { total: rows.reduce((s, r) => s + r.amount, 0), rows };
+}
+
 const EXACT_LIMIT = 14;
 
 /** 結清所需的轉帳。14 人以內保證次數最少，更多人則用「最大欠款配最大應收」的近似法。 */

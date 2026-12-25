@@ -49,6 +49,10 @@ export function saveMember(id, mid, member, log) {
   commit(id, log, b => b.update(ledgerRef(id), { ['members.' + mid]: member }));
 }
 
+export function saveCategory(id, cid, category, log) {
+  commit(id, log, b => b.update(ledgerRef(id), { ['categories.' + cid]: category }));
+}
+
 export function saveExpense(id, eid, data, log) {
   const { id: _, ...fields } = data;
   commit(id, { ...log, eid }, b =>

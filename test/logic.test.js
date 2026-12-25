@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { allocate, computeExpense, balances, settle, validateExpense } from '../logic.js';
+import { allocate, computeExpense, balances, settle, categoryTotals, validateExpense } from '../logic.js';
 
 const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
 const exp = o => ({ id: 'x', title: 't', amount: 0, rate: 1, payer: 'a', mode: 'equal', parts: { a: 1, b: 1, c: 1 }, service: 0, discount: 0, ...o });
@@ -69,4 +69,16 @@ test('輸入檢查', () => {
   assert.match(validateExpense(exp({ amount: 100, discount: 200 })), /折扣/);
   assert.match(validateExpense(exp({ amount: 100, parts: {} })), /勾選/);
   assert.match(validateExpense(exp({ amount: NaN })), /數字/);
+});
+
+test('分類統計：由多到少、未分類殿後、可只看一個人的份', () => {
+  const es = [
+    exp({ amount: 300, category: 'food' }), exp({ amount: 900, category: 'stay' }), exp({ amount: 5000 }),
+    exp({ amount: 100, category: 'food', parts: { b: 1 } }), exp({ amount: 999, category: 'food', deleted: true }),
+  ];
+  const all = categoryTotals(es);
+  assert.deepEqual(all.rows.map(r => [r.key, r.amount]), [['stay', 900], ['food', 400], ['', 5000]]);
+  assert.equal(all.total, 6300);
+  const b = categoryTotals(es.slice(0, 2).concat(es[3]), 'b');
+  assert.deepEqual(b.rows.map(r => [r.key, r.amount]), [['stay', 300], ['food', 200]]);
 });

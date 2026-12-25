@@ -32,13 +32,14 @@ label>input:not([type=checkbox]),label>select{margin-top:4px;font-weight:400;fon
 .top{background:var(--sun);color:#141414;padding-block:20px 0}
 .top .soft{color:#4a3d00}
 .top button{background:#141414;color:#fff}
+.chips .text{padding-inline:8px}
 .top button.text{background:none;color:#141414;padding-inline:0;margin-right:10px}
 .top .bar{justify-content:space-between;margin-bottom:14px}
 .top a{color:inherit;font-weight:700;text-decoration:none;padding-block:10px}
 .mine{font-size:18px;margin-top:8px}
 .mine b{font-size:28px;font-weight:800}
 .tabs{display:flex;gap:4px;margin-top:20px}
-.top .tabs button{background:none;color:#141414;border-radius:10px 10px 0 0;padding-inline:18px}
+.top .tabs button{background:none;color:#141414;border-radius:10px 10px 0 0;padding-inline:clamp(10px,4vw,18px)}
 .top .tabs button[aria-selected=true]{background:var(--bg);color:var(--ink)}
 
 .home{padding-block:12vh 36px}
@@ -68,6 +69,15 @@ dialog form{padding:20px 16px 0}
 .seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--fill);border-radius:12px;padding:4px}
 .seg button{background:none;padding-inline:4px}
 .seg button[aria-pressed=true]{background:var(--act);color:var(--on-act)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{padding-inline:14px}
+.chips button[aria-pressed=true]{background:var(--act);color:var(--on-act)}
+.big{font-size:28px;font-weight:800}
+.stat{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 14px;width:100%;text-align:left;background:none;border-radius:0;padding:14px 0;font-weight:400}
+.stat>:first-child{overflow-wrap:anywhere}
+.track{grid-column:1/-1;height:12px}
+.fill{display:block;height:100%;min-width:3px;background:var(--act);border-radius:0 4px 4px 0}
+.sub{padding-left:16px;margin-bottom:12px}.sub>li:last-child{border:0}
 .part{display:grid;grid-template-columns:minmax(0,1fr) 7.5em 5.5em;gap:10px;align-items:center;min-height:52px;border-bottom:1px solid var(--line);font-weight:400;font-size:16px}
 .part.eq{grid-template-columns:22px minmax(0,1fr) 5.5em}
 .part input:not([type=checkbox]){margin:0;text-align:right}

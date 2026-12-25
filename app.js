@@ -1,5 +1,5 @@
 import { firebaseConfig } from './firebase-config.js';
-import { computeExpense, balances, settle, validateExpense } from './logic.js';
+import { computeExpense, balances, settle, categoryTotals, validateExpense } from './logic.js';
 import { CURRENCIES, loadRates } from './rates.js';
 
 const $app = document.getElementById('app');
@@ -93,6 +93,11 @@ let S = null; // 目前開啟的帳本狀態
 const memberName = id => S.ledger.members[id]?.name ?? '（未知）';
 const memberIds = all => Object.entries(S.ledger.members).filter(([, m]) => all || !m.removed)
   .sort(([, a], [, b]) => a.order - b.order).map(([id]) => id);
+// 預設分類固定寫在程式裡；自訂分類存在各帳本，所有人共用。
+const PRESET = { food: '餐飲', transport: '交通', stay: '住宿', fun: '門票娛樂', shop: '購物', other: '其他' };
+const customCats = () => Object.entries(S.ledger.categories || {}).sort(([, a], [, b]) => a.order - b.order);
+const categoryIds = () => [...Object.keys(PRESET), ...customCats().filter(([, c]) => !c.removed).map(([id]) => id)];
+const categoryName = id => PRESET[id] ?? S.ledger.categories?.[id]?.name ?? '未分類';
 const live = rows => rows.filter(r => !r.deleted);
 const link = () => location.href;
 
@@ -145,8 +150,8 @@ function draw() {
         h('button.text', { id: 'me', onclick: pickMe }, S.me ? `我是${memberName(S.me)}` : '選擇我是誰'),
         h('button.text', { id: 'members', onclick: manageMembers }, `成員 ${memberIds().length} 人`),
         S.offline && h('span.soft', {}, '離線中，連上網後會自動同步')),
-      h('div.tabs', { role: 'tablist' }, tab('expenses', '支出'), tab('settle', '結算'), tab('logs', '紀錄')))),
-    h('main.wrap', {}, { expenses: viewExpenses, settle: viewSettle, logs: viewLogs }[S.tab](net)),
+      h('div.tabs', { role: 'tablist' }, tab('expenses', '支出'), tab('settle', '結算'), tab('stats', '統計'), tab('logs', '紀錄')))),
+    h('main.wrap', {}, { expenses: viewExpenses, settle: viewSettle, stats: viewStats, logs: viewLogs }[S.tab](net)),
     S.tab === 'expenses' ? h('div.add', {}, h('button.main', { id: 'add', onclick: () => editExpense() }, '記一筆支出')) : '');
   if (focus && document.activeElement === document.body) document.getElementById(focus)?.focus({ preventScroll: true });
 }
@@ -164,7 +169,7 @@ function viewExpenses() {
         const n = Object.keys(c.shares).length;
         return h('li', {}, h('button.item', { id: 'e-' + e.id, onclick: () => editExpense(e) },
           h('b', {}, e.title), h('b.num', {}, twd(c.twd)),
-          h('span.soft', {}, `${memberName(e.payer)}先付，${n} 人分`),
+          h('span.soft', {}, `${e.category ? categoryName(e.category) + '，' : ''}${memberName(e.payer)}先付，${n} 人分`),
           h('span.soft.num', {}, e.currency === 'TWD' ? (S.me ? `你的份 ${twd(c.shares[S.me] || 0)}` : '') : money(c.total, e.currency))));
       })))),
   ];
@@ -203,7 +208,77 @@ function settleText(moves) {
     ...moves.map(m => `${memberName(m.from)} → ${memberName(m.to)}　${twd(m.amount)}`), '', '明細：', link()].join('\n');
 }
 
-const ACTIONS = { ledger: '建立帳本', add: '新增支出', edit: '修改支出', delete: '刪除支出', restore: '復原支出', paid: '標記已轉帳', unpaid: '取消已轉帳', member: '更新成員' };
+function viewStats() {
+  const who = S.ledger.members[S.statWho] ? S.statWho : '';
+  const { total, rows } = categoryTotals(S.expenses, who);
+  const max = Math.max(...rows.map(r => r.amount), 1);
+  const pick = h('select', { id: 'stat-who', onchange: () => { S.statWho = pick.value; draw(); } },
+    h('option', { value: '' }, '所有人'), memberIds(true).map(id => h('option', { value: id }, memberName(id))));
+  pick.value = who;
+  return h('div.stack', {},
+    h('label', {}, '看誰的花費', pick),
+    h('p', {}, who ? `${memberName(who)}分攤到 ` : '總花費 ', h('b.num.big', {}, twd(total))),
+    rows.length ? h('ul.list', {}, rows.map(r => {
+      const open = S.statOpen === r.key;
+      const pct = r.amount / total * 100;
+      return h('li', {},
+        h('button.stat', { id: 'stat-' + (r.key || 'none'), 'aria-expanded': String(open), onclick: () => { S.statOpen = open ? null : r.key; draw(); } },
+          h('b', {}, categoryName(r.key)), h('span.num', {}, h('b', {}, twd(r.amount)), h('span.soft', {}, `　${pct < 1 ? '不到 1' : Math.round(pct)}%`)),
+          h('span.track', {}, h('span.fill', { style: `width:${r.amount / max * 100}%` }))),
+        open && h('ul.list.sub', {}, r.items.map(({ expense: e, amount }) => h('li', {}, h('button.item', { onclick: () => editExpense(e) },
+          h('span', {}, e.title), h('span.num', {}, twd(amount)))))));
+    })) : h('p.soft', {}, '還沒有花費可以統計。'),
+    rows.length > 0 && h('p.soft', {}, '點分類可以看明細，再點明細就能修改分類。'),
+    h('button', { id: 'cats', onclick: manageCategories }, '管理分類'));
+}
+
+/* ---------- 分類 ---------- */
+function checkCategory(name, self) {
+  if (!name) return '請輸入分類名稱';
+  if (categoryIds().some(id => id !== self && categoryName(id) === name)) return '已經有這個分類了';
+  if (!self && customCats().length >= 30) return '最多新增 30 個分類';
+  return '';
+}
+function addCategoryForm(done) {
+  const input = h('input', { id: 'new-category', maxLength: 12, placeholder: '例如：伴手禮', autocomplete: 'off' });
+  const err = h('p.err', { role: 'alert' });
+  const add = () => {
+    const name = input.value.trim();
+    err.textContent = checkCategory(name);
+    if (err.textContent) return;
+    const id = 'c' + store.newId(8);
+    const c = { name, order: Date.now(), removed: false };
+    store.saveCategory(S.id, id, c, { by: S.me, action: 'category', title: `新增分類「${name}」` });
+    S.ledger = { ...S.ledger, categories: { ...S.ledger.categories, [id]: c } };
+    input.value = '';
+    done(id);
+  };
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); add(); } });
+  return h('div', {}, h('label', {}, '新分類名稱', h('div.row', { style: 'flex-wrap:nowrap;margin-top:4px' }, input, h('button', { type: 'button', id: 'add-category', style: 'flex:none', onclick: add }, '新增'))), err);
+}
+function manageCategories() {
+  openDialog('管理分類', () => {
+    const list = h('div.stack');
+    const show = () => list.replaceChildren(...customCats().filter(([, c]) => !c.removed).map(([id, c]) => {
+      const input = h('input', { value: c.name, maxLength: 12, 'aria-label': c.name + '的名稱', onchange: () => {
+        const name = input.value.trim(), problem = checkCategory(name, id);
+        if (problem) { input.value = categoryName(id); return toast(problem); }
+        store.saveCategory(S.id, id, { ...S.ledger.categories[id], name }, { by: S.me, action: 'category', title: `「${categoryName(id)}」改名為「${name}」` });
+      } });
+      const row = h('div.row', { style: 'flex-wrap:nowrap' }, input, h('button.danger', { type: 'button', style: 'flex:none', onclick: () => {
+        store.saveCategory(S.id, id, { ...S.ledger.categories[id], removed: true }, { by: S.me, action: 'category', title: `移除分類「${categoryName(id)}」` });
+        row.remove();
+      } }, '移除'));
+      return row;
+    }));
+    show();
+    return h('div.stack', {},
+      h('p.soft', {}, `內建分類：${Object.values(PRESET).join('、')}。自己新增的分類，這本帳的每個人都能用。移除後不能再選，但已經記的支出會保留原分類。`),
+      list, addCategoryForm(show));
+  });
+}
+
+const ACTIONS = { ledger: '建立帳本', add: '新增支出', edit: '修改支出', delete: '刪除支出', restore: '復原支出', paid: '標記已轉帳', unpaid: '取消已轉帳', member: '更新成員', category: '更新分類' };
 function viewLogs() {
   return h('ul.list', {}, S.logs.map(l => {
     const cur = l.before && !l.before.deleted && S.expenses.find(e => e.id === l.eid);
@@ -271,7 +346,7 @@ function editExpense(old) {
   const blank = { equal: () => 1, exact: () => '', shares: () => 1 };
   const parts = Object.fromEntries(Object.keys(blank).map(k => [k, Object.fromEntries(ids.map(m =>
     [m, k === mode0 && old ? old.parts[m] ?? (k === 'equal' ? 0 : '') : S.ledger.members[m].removed ? 0 : blank[k]()]))]));
-  let mode = mode0, rateNote = old?.rateNote ?? '', overwrite = false;
+  let mode = mode0, rateNote = old?.rateNote ?? '', overwrite = false, category = old?.category ?? '';
 
   const num = (props) => h('input', { inputMode: 'decimal', autocomplete: 'off', ...props });
   const val = el => el.value.trim() === '' ? 0 : Number(el.value.replace(/[,，\s]/g, ''));
@@ -290,13 +365,22 @@ function editExpense(old) {
   const discount = num({ id: 'x-discount', value: old?.discount || '', placeholder: '0' });
   const seg = h('div.seg', { role: 'group', 'aria-label': '分攤方式' }, [['equal', '平均分'], ['exact', '各付各的'], ['shares', '按份數']].map(([k, t]) =>
     h('button', { type: 'button', id: 'x-' + k, value: k, onclick: () => { mode = k; drawParts(); update(); } }, t)));
+  const catBox = h('div.chips', { role: 'group', 'aria-label': '分類' }), catForm = h('div', { hidden: true });
+  function drawCats() {
+    const list = categoryIds();
+    if (category && !list.includes(category)) list.push(category);
+    catBox.replaceChildren(...list.map(c => h('button', { type: 'button', 'aria-pressed': String(c === category), onclick: () => { category = c === category ? '' : c; drawCats(); } }, categoryName(c))),
+      h('button.text', { type: 'button', id: 'x-newcat', onclick: () => { catForm.hidden = !catForm.hidden; if (!catForm.hidden) catForm.querySelector('input').focus(); } }, '新增分類'));
+  }
+  catForm.append(addCategoryForm(c => { category = c; catForm.hidden = true; drawCats(); }));
+  drawCats();
   const partBox = h('div'), sumLine = h('p.num', { 'aria-live': 'polite' }), err = h('p.err', { role: 'alert' });
   const shareCells = {};
 
   const read = () => ({
     title: title.value.trim(), date: date.value || today(), currency: cur.value,
     amount: mode === 'exact' ? 0 : val(amount), rate: cur.value === 'TWD' ? 1 : val(rate), rateNote: cur.value === 'TWD' ? '' : rateNote,
-    payer: payer.value, mode, service: val(service), discount: val(discount), deleted: false,
+    payer: payer.value, mode, category, service: val(service), discount: val(discount), deleted: false,
     parts: Object.fromEntries(Object.entries(parts[mode]).map(([m, v]) => [m, v === '' ? 0 : Number(v)]).filter(([, v]) => v !== 0)),
   });
   function applyRate() {
@@ -364,6 +448,7 @@ function editExpense(old) {
       h('div.amount', {}, h('label', {}, '金額', amount), h('label', {}, '幣別', cur)),
       rateBox,
       h('label', {}, '花在什麼地方', title),
+      h('div', {}, h('p', { style: 'font-weight:600;font-size:15px;margin-bottom:6px' }, '分類（可不選）'), catBox, catForm),
       h('div.two', {}, h('label', {}, '誰先付的', payer), h('label', {}, '日期', date)),
       h('div', {}, h('p', { style: 'font-weight:600;font-size:15px;margin-bottom:6px' }, '怎麼分'), seg, partBox),
       h('div.two', {}, h('label', {}, '服務費（%）', service), h('label', {}, '折扣金額', discount))),
