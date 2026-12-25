@@ -2,7 +2,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator,
-  doc, collection, onSnapshot, query, orderBy, limit, writeBatch, serverTimestamp,
+  doc, collection, onSnapshot, query, orderBy, limit, getDoc, writeBatch, serverTimestamp,
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
@@ -52,6 +52,15 @@ export function saveMember(id, mid, member, log) {
 export function saveCategory(id, cid, category, log) {
   commit(id, log, b => b.update(ledgerRef(id), { ['categories.' + cid]: category }));
 }
+
+/** cover：'' 為預設黃色、'p:名稱' 為內建照片、'u:版本' 為上傳的照片（內容放在 files/cover）。 */
+export function saveCover(id, cover, data, log) {
+  commit(id, log, b => {
+    b.update(ledgerRef(id), { cover });
+    if (data) b.set(doc(sub(id, 'files'), 'cover'), { data });
+  });
+}
+export const loadCover = async id => (await getDoc(doc(sub(id, 'files'), 'cover'))).data()?.data;
 
 export function saveExpense(id, eid, data, log) {
   const { id: _, ...fields } = data;

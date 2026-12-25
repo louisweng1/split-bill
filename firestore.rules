@@ -25,10 +25,11 @@ service cloud.firestore {
     match /ledgers/{id} {
       function validLedger() {
         let d = request.resource.data;
-        return d.keys().hasOnly(['name', 'members', 'categories', 'createdAt'])
+        return d.keys().hasOnly(['name', 'members', 'categories', 'cover', 'createdAt'])
           && d.name is string && d.name.size() > 0 && d.name.size() <= 60
           && d.members is map && d.members.size() > 0 && d.members.size() <= 50
-          && d.get('categories', {}) is map && d.get('categories', {}).size() <= 30;
+          && d.get('categories', {}) is map && d.get('categories', {}).size() <= 30
+          && d.get('cover', '') is string && d.get('cover', '').size() <= 24;
       }
       function trashOnly() {
         return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deletedAt', 'deletedBy']);
@@ -85,6 +86,14 @@ service cloud.firestore {
         allow read: if canRead();
         allow delete: if canPurge();
         allow create, update: if canWrite() && validPayment();
+      }
+      // 自己上傳的封面，一本帳最多一張；單份文件上限 1 MB。
+      match /files/{fid} {
+        allow read: if canRead();
+        allow delete: if canPurge();
+        allow create, update: if fid == 'cover' && canWrite()
+          && request.resource.data.keys().hasOnly(['data'])
+          && request.resource.data.data is string && request.resource.data.data.size() <= 600000;
       }
       // 修改紀錄只能新增，不能竄改；只有永久刪除整本帳時才會一併清掉。
       match /logs/{lid} {

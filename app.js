@@ -1,6 +1,7 @@
 import { firebaseConfig } from './firebase-config.js';
 import { computeExpense, balances, settle, categoryTotals, validateExpense } from './logic.js';
 import { h, local, toast } from './ui.js';
+import { PRESETS, presetUrl, shrink, isPhoto } from './covers.js';
 import { CURRENCIES, loadRates } from './rates.js';
 
 const $app = document.getElementById('app');
@@ -114,20 +115,73 @@ function openLedger(id) {
   return () => { stop(); clearTimeout(slow); document.removeEventListener('visibilitychange', onVisible); };
 }
 
+/* ---------- 封面 ---------- */
+// 圖片元素只建立一次，重畫頁首時沿用同一個，才不會閃爍。
+function syncCover() {
+  const cover = S.ledger.cover || '';
+  if (S.coverKey === cover) return;
+  S.coverKey = cover;
+  const mine = S;
+  const show = src => {
+    if (S !== mine || S.coverKey !== cover) return;
+    S.coverEl = src ? h('img.cover', { alt: '', src, onerror: () => { if (S === mine && S.coverKey === cover) { S.coverEl = null; draw(); } } }) : null;
+    draw();
+  };
+  if (cover.startsWith('p:')) S.coverEl = null, queueMicrotask(() => show(presetUrl(cover.slice(2))));
+  else if (cover.startsWith('u:')) store.loadCover(S.id).then(d => show(isPhoto(d) ? d : null), () => { if (S === mine) S.coverKey = null; });
+  else S.coverEl = null;
+}
+function pickCover() {
+  openDialog('換封面', close => {
+    const now = S.ledger.cover || '';
+    const set = (cover, data, title) => {
+      store.saveCover(S.id, cover, data, { by: S.me, action: 'cover', title });
+      close();
+      toast('封面已更新');
+    };
+    const err = h('p.err', { role: 'alert' });
+    const file = h('input', { id: 'cover-file', type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
+      const f = file.files[0];
+      file.value = '';
+      if (!f) return;
+      err.textContent = '';
+      up.disabled = true;
+      up.textContent = '處理中…';
+      try { set('u:' + store.newId(8), await shrink(f), '上傳照片'); } catch (e) {
+        console.error(e);
+        err.textContent = '這張照片讀不出來，請換一張 JPG 或 PNG。';
+      }
+      up.disabled = false;
+      up.textContent = '上傳自己的照片';
+    } });
+    const up = h('button.main', { type: 'button', id: 'cover-upload', onclick: () => file.click() }, '上傳自己的照片');
+    return h('div.stack', {},
+      up, file, err,
+      h('p.soft', {}, '有這本帳連結的人都看得到封面，也都能更換。'),
+      h('div.covers', {},
+        h('button.plain', { type: 'button', 'aria-pressed': String(!now), onclick: () => set('', null, '黃色') }, h('span', {}, '黃色')),
+        Object.entries(PRESETS).map(([id, name]) => h('button', { type: 'button', id: 'cover-' + id, 'aria-pressed': String(now === 'p:' + id), onclick: () => set('p:' + id, null, name) },
+          h('img', { alt: '', src: presetUrl(id, true) }), h('span', {}, name)))),
+      h('p.soft', {}, h('a', { href: 'https://github.com/louisweng1/split-bill/blob/main/covers/README.md', target: '_blank', rel: 'noopener', style: 'color:inherit' }, '風景照來源與授權')));
+  });
+}
+
 function draw() {
   if (!S?.opened || S.missing) return;
+  syncCover();
   const net = balances(memberIds(true), S.expenses, S.payments);
   const mine = net[S.me] || 0;
   const focus = document.activeElement?.id;
   const tab = (key, label) => h('button', { id: 'tab-' + key, role: 'tab', 'aria-selected': String(S.tab === key), onclick: () => { S.tab = key; draw(); } }, label);
   $app.replaceChildren(
-    h('header.top', {}, h('div.wrap', {},
+    h('header.top' + (S.coverEl ? '.photo' : ''), {}, S.coverEl, h('div.wrap', {},
       h('div.row.bar', {}, h('a', { href: '#' }, '分帳ㄛ'), h('button', { id: 'share', onclick: () => copy(`「${S.ledger.name}」一起記帳：\n${link()}`, '已複製，貼到群組就能一起記') }, '複製邀請連結')),
       h('h1', {}, S.ledger.name),
       S.me && h('p.mine', {}, mine === 0 ? '你目前不用收也不用付' : [mine > 0 ? '你可以收回 ' : '你還要付 ', h('b.num', {}, twd(mine))]),
       h('div.row', {},
         h('button.text', { id: 'me', onclick: pickMe }, S.me ? `我是${memberName(S.me)}` : '選擇我是誰'),
         h('button.text', { id: 'members', onclick: manageMembers }, `成員 ${memberIds().length} 人`),
+        h('button.text', { id: 'cover', onclick: pickCover }, '換封面'),
         S.offline && h('span.soft', {}, '離線中，連上網後會自動同步')),
       h('div.tabs', { role: 'tablist' }, tab('expenses', '支出'), tab('settle', '結算'), tab('stats', '統計'), tab('logs', '紀錄')))),
     h('main.wrap', {}, { expenses: viewExpenses, settle: viewSettle, stats: viewStats, logs: viewLogs }[S.tab](net)),
@@ -257,7 +311,7 @@ function manageCategories() {
   });
 }
 
-const ACTIONS = { ledger: '建立帳本', add: '新增支出', edit: '修改支出', delete: '刪除支出', restore: '復原支出', paid: '標記已轉帳', unpaid: '取消已轉帳', member: '更新成員', category: '更新分類' };
+const ACTIONS = { ledger: '建立帳本', add: '新增支出', edit: '修改支出', delete: '刪除支出', restore: '復原支出', paid: '標記已轉帳', unpaid: '取消已轉帳', member: '更新成員', category: '更新分類', cover: '更換封面' };
 function viewLogs() {
   return [h('ul.list', {}, S.logs.map(l => {
     const cur = l.before && !l.before.deleted && S.expenses.find(e => e.id === l.eid);
