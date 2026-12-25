@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { computeExpense, balances, settle, categoryTotals, validateExpense } from './logic.js';
 import { h, local, toast } from './ui.js';
 import { PRESETS, presetUrl, shrink, isPhoto } from './covers.js';
-import { BANKS, validateBank } from './banks.js';
+import { BANKS, BANK_GROUPS, validateBank } from './banks.js';
 import { CURRENCIES, loadRates } from './rates.js';
 
 const $app = document.getElementById('app');
@@ -254,35 +254,45 @@ function viewSettle(net) {
 }
 /* ---------- 匯款資訊 ---------- */
 function showBank(id) {
-  const name = memberName(id), mine = id === S.me;
-  openDialog(`${name}的匯款帳號`, close => {
+  const name = memberName(id);
+  openDialog(`${name}的匯款帳號`, () => {
     const box = h('div.stack', {}, h('p.soft', {}, '載入中…'));
-    const edit = old => { close(); editBank(old); };
     store.loadBank(S.id, id).then(b => {
       if (!b || (!b.account && !b.qr)) {
-        if (mine) return edit(null);
-        return box.replaceChildren(h('p', {}, `${name}還沒有提供匯款資訊。`), h('p.soft', {}, `請${name}打開這本帳，選擇自己的名字後，到「結算」點自己名下的「匯款帳號」填寫。`));
+        return box.replaceChildren(h('p', {}, `${name}還沒有提供匯款資訊。`), h('p.soft', {}, `請${name}打開這本帳，點上方的「我是${name}」，再按「設定我的匯款帳號」。`));
       }
       box.replaceChildren(...[
         b.account && h('div', {}, h('p.soft', {}, '銀行代號'), h('p.bank.num', {}, b.bank, BANKS[b.bank] && h('span.soft', {}, '　' + BANKS[b.bank]))),
         b.account && h('div', {}, h('p.soft', {}, '銀行帳號'), h('p.bank.num', { id: 'bank-number' }, b.account)),
         b.account && h('button.main', { type: 'button', id: 'copy-account', onclick: () => copy(b.account, '已複製帳號') }, '複製帳號'),
         isPhoto(b.qr) && h('div', {}, h('p.soft', {}, 'QR Code'), h('img.qr', { alt: `${name}的收款 QR Code`, src: b.qr })),
-        h('p.soft', {}, `${b.updatedAt?.toDate().toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) ?? ''} 由${b.by ? memberName(b.by) : '未選名字的人'}更新。轉帳前，請先跟${mine ? '對方' : name}確認帳號。`),
-        mine && h('button', { type: 'button', id: 'edit-bank', onclick: () => edit(b) }, '修改我的匯款資訊'),
+        h('p.soft', {}, `${b.updatedAt?.toDate().toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) ?? ''} 由${b.by ? memberName(b.by) : '未選名字的人'}更新。轉帳前，請先跟${name}本人確認帳號。`),
       ].filter(Boolean));
     }).catch(e => { console.error(e); box.replaceChildren(h('p.err', {}, '讀不到匯款資訊，請確認網路後再試一次。')); });
     return box;
   });
 }
+/** 只從「我是○○」進入；先讀出目前內容，讀不到就不開，免得蓋掉原本的資料。 */
+async function openMyBank() {
+  const { id, me } = S;
+  try {
+    const old = await store.loadBank(id, me);
+    if (S?.id === id && S.me === me) editBank(old?.account || old?.qr ? old : null);
+  } catch (e) { console.error(e); toast('讀不到匯款資訊，請確認網路後再試一次'); }
+}
 function editBank(old) {
   const me = S.me;
   openDialog('我的匯款資訊', close => {
     let qr = old?.qr || '';
-    const bank = h('input', { id: 'bank-code', value: old?.bank || '', inputMode: 'numeric', maxLength: 3, placeholder: '例如：822', autocomplete: 'off', oninput: () => hint() });
-    bank.setAttribute('list', 'bank-list');
-    const bankName = h('p.soft', { 'aria-live': 'polite' });
-    const hint = () => { bankName.textContent = BANKS[bank.value.trim()] || ''; };
+    const known = !old?.bank || !!BANKS[old.bank];
+    const other = h('input', { id: 'bank-other', value: known ? '' : old.bank, inputMode: 'numeric', maxLength: 3, placeholder: '3 個數字，例如：775', autocomplete: 'off' });
+    const otherLabel = h('label', {}, '自行輸入銀行代號', other);
+    const bank = h('select', { id: 'bank-code', onchange: () => hint() },
+      h('option', { value: '' }, '請選擇銀行'),
+      Object.entries(BANK_GROUPS).map(([group, list]) => h('optgroup', { label: group }, Object.entries(list).map(([c, n]) => h('option', { value: c }, `${c} ${n}`)))),
+      h('option', { value: 'other' }, '其他（農漁會等，自行輸入代號）'));
+    bank.value = known ? old?.bank || '' : 'other';
+    const hint = () => { otherLabel.hidden = bank.value !== 'other'; };
     const account = h('input', { id: 'bank-account', value: old?.account || '', inputMode: 'numeric', maxLength: 24, placeholder: '只填數字', autocomplete: 'off' });
     const err = h('p.err', { role: 'alert' }), preview = h('div');
     const drawQr = () => preview.replaceChildren(...(isPhoto(qr) ? [h('img.qr', { alt: '收款 QR Code 預覽', src: qr }), h('button.danger', { type: 'button', id: 'qr-remove', onclick: () => { qr = ''; drawQr(); } }, '移除 QR Code')] : []));
@@ -295,14 +305,14 @@ function editBank(old) {
     drawQr();
     return h('div.stack', {},
       h('p.box', {}, '有這本帳連結的人都看得到這些資訊。請只填收款帳號，不要填密碼或身分證字號。'),
-      h('div', {}, h('label', {}, '銀行代號', bank), h('datalist', { id: 'bank-list' }, Object.entries(BANKS).map(([c, n]) => h('option', { value: c }, n))), bankName),
+      h('label', {}, '銀行代號', bank), otherLabel,
       h('label', {}, '銀行帳號', account),
       h('div.stack', { style: 'gap:8px' }, h('p', { style: 'font-weight:600;font-size:15px' }, '收款 QR Code（可不放）'), preview,
         photoButton('qr', old?.qr ? '換一張 QR Code' : '上傳 QR Code', err, data => { qr = data; drawQr(); }, '')),
       err,
       h('button.main', { type: 'button', id: 'save-bank', onclick: () => {
         const clean = v => v.replace(/[\s-]/g, '');
-        const data = { bank: clean(bank.value), account: clean(account.value), qr };
+        const data = { bank: clean(bank.value === 'other' ? other.value : bank.value), account: clean(account.value), qr };
         err.textContent = validateBank(data);
         if (!err.textContent) save(data, `${memberName(me)}的匯款資訊`, '已儲存匯款資訊');
       } }, '儲存'),
@@ -406,7 +416,10 @@ const strip = ({ id, ...e }) => e;
 function pickMe() {
   openDialog('你是哪一位？', close => h('div.stack', {},
     h('div.row', {}, memberIds().map(id => h('button' + (id === S.me ? '.main' : ''), { type: 'button', onclick: () => { setMe(id); close(); } }, memberName(id)))),
-    addMemberForm(id => { setMe(id); close(); }, '名單上沒有我')));
+    addMemberForm(id => { setMe(id); close(); }, '名單上沒有我'),
+    S.me && h('div.stack', { style: 'border-top:1px solid var(--line);padding-top:16px' },
+      h('p.soft', {}, `你現在是${memberName(S.me)}。填好匯款帳號，同伴就能在「結算」看到。`),
+      h('button', { type: 'button', id: 'my-bank', onclick: () => { close(); openMyBank(); } }, '設定我的匯款帳號'))));
 }
 function setMe(id) { S.me = id; local.set('me.' + S.id, id); draw(); }
 function addMemberForm(done, label) {
