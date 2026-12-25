@@ -1,6 +1,6 @@
 // 帳本封面：內建風景照，以及把使用者的照片縮小到能存進資料庫的大小。
 
-export const PRESETS = { lake: '湖光山色', beach: '海邊', forest: '森林' };
+export const PRESETS = { tokyo: '東京鐵塔', lake: '湖光山色', beach: '海邊' };
 export const presetUrl = (id, small) => Object.hasOwn(PRESETS, id) ? `covers/${id}${small ? '-s' : ''}.jpg` : null;
 
 // 內容來自其他人的上傳，只接受純 JPEG 資料，不接受任何網址。
