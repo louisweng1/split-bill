@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { allocate, computeExpense, balances, settle, categoryTotals, validateExpense } from '../logic.js';
+import { allocate, computeExpense, balances, roundNet, settle, categoryTotals, validateExpense } from '../logic.js';
+import { validateBank } from '../banks.js';
 
 const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
 const exp = o => ({ id: 'x', title: 't', amount: 0, rate: 1, payer: 'a', mode: 'equal', parts: { a: 1, b: 1, c: 1 }, service: 0, discount: 0, ...o });
 
 test('平均分攤除不盡時，總和仍等於總額', () => {
   const s = computeExpense(exp({ amount: 100 })).shares;
-  assert.deepEqual(Object.values(s).sort(), [33, 33, 34]);
+  assert.deepEqual(Object.values(s).sort(), [3333, 3333, 3334]);
 });
 
 test('餘數不會永遠由同一人負擔', () => {
@@ -17,18 +18,18 @@ test('餘數不會永遠由同一人負擔', () => {
 
 test('各付各的加一成服務費再扣折扣，依比例分攤', () => {
   const c = computeExpense(exp({ mode: 'exact', parts: { a: 300, b: 700 }, service: 10, discount: 100 }));
-  assert.equal(c.twd, 1000);
-  assert.deepEqual(c.shares, { a: 300, b: 700 });
+  assert.equal(c.cents, 100000);
+  assert.deepEqual(c.shares, { a: 30000, b: 70000 });
 });
 
 test('按份數：情侶兩份、小孩半份', () => {
-  assert.deepEqual(computeExpense(exp({ amount: 700, mode: 'shares', parts: { a: 2, b: 1, c: 0.5 } })).shares, { a: 400, b: 200, c: 100 });
+  assert.deepEqual(computeExpense(exp({ amount: 700, mode: 'shares', parts: { a: 2, b: 1, c: 0.5 } })).shares, { a: 40000, b: 20000, c: 10000 });
 });
 
-test('外幣用鎖定匯率換算成整數台幣', () => {
-  const c = computeExpense(exp({ amount: 10000, rate: 0.2043 }));
-  assert.equal(c.twd, 2043);
-  assert.equal(sum(c.shares), 2043);
+test('外幣用鎖定匯率換算，保留到小數點後兩位', () => {
+  const c = computeExpense(exp({ amount: 1234, rate: 0.2043 }));
+  assert.equal(c.cents, 25211);
+  assert.equal(sum(c.shares), 25211);
 });
 
 test('只分給部分人，付款人可以不參與', () => {
@@ -77,8 +78,35 @@ test('分類統計：由多到少、未分類殿後、可只看一個人的份',
     exp({ amount: 100, category: 'food', parts: { b: 1 } }), exp({ amount: 999, category: 'food', deleted: true }),
   ];
   const all = categoryTotals(es);
-  assert.deepEqual(all.rows.map(r => [r.key, r.amount]), [['stay', 900], ['food', 400], ['', 5000]]);
-  assert.equal(all.total, 6300);
+  assert.deepEqual(all.rows.map(r => [r.key, r.amount]), [['stay', 90000], ['food', 40000], ['', 500000]]);
+  assert.equal(all.total, 630000);
   const b = categoryTotals(es.slice(0, 2).concat(es[3]), 'b');
-  assert.deepEqual(b.rows.map(r => [r.key, r.amount]), [['stay', 300], ['food', 200]]);
+  assert.deepEqual(b.rows.map(r => [r.key, r.amount]), [['stay', 30000], ['food', 20000]]);
+});
+
+test('要付的人無條件進位，零頭歸收款人，總和仍為零', () => {
+  assert.deepEqual(balances(['a', 'b', 'c'], [exp({ amount: 100 })], []), { a: 68, b: -34, c: -34 });
+  assert.deepEqual(roundNet({ a: 5050, b: 4950, c: -10000 }), { a: 51, b: 49, c: -100 });
+  assert.deepEqual(roundNet({ a: 1, b: -1 }), { a: 1, b: -1 });
+  assert.deepEqual(roundNet({ a: 0, b: 0 }), { a: 0, b: 0 });
+});
+
+test('多筆小數先累加再進位，不會每筆都進位', () => {
+  // 每筆每人 33.33 或 33.34，三筆合計 100 左右；逐筆進位會變成 102
+  const es = ['e1', 'e2', 'e3'].map(id => exp({ id, amount: 100 }));
+  assert.deepEqual(balances(['a', 'b', 'c'], es, []), { a: 200, b: -100, c: -100 });
+});
+
+test('付清進位後的金額，不會剩下零頭要退', () => {
+  const es = [exp({ amount: 100 })];
+  assert.deepEqual(balances(['a', 'b', 'c'], es, [{ from: 'b', to: 'a', amount: 34 }, { from: 'c', to: 'a', amount: 34 }]), { a: 0, b: 0, c: 0 });
+});
+
+test('匯款資訊檢查', () => {
+  assert.equal(validateBank({ bank: '822', account: '123456789012', qr: '' }), '');
+  assert.equal(validateBank({ bank: '', account: '', qr: 'data' }), '');
+  assert.match(validateBank({ bank: '', account: '', qr: '' }), /請填寫/);
+  assert.match(validateBank({ bank: '82', account: '123456789012', qr: '' }), /3 個數字/);
+  assert.match(validateBank({ bank: '822', account: '12ab', qr: '' }), /8 到 16/);
+  assert.match(validateBank({ bank: '822', account: '', qr: 'data' }), /還沒填銀行帳號/);
 });

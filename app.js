@@ -2,6 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { computeExpense, balances, settle, categoryTotals, validateExpense } from './logic.js';
 import { h, local, toast } from './ui.js';
 import { PRESETS, presetUrl, shrink, isPhoto } from './covers.js';
+import { BANKS, validateBank } from './banks.js';
 import { CURRENCIES, loadRates } from './rates.js';
 
 const $app = document.getElementById('app');
@@ -9,7 +10,9 @@ let store;
 
 /* ---------- 小工具 ---------- */
 const twd = n => 'NT$' + Math.abs(n).toLocaleString('zh-TW');
-const money = (n, c) => c === 'TWD' ? twd(Math.round(n)) : c + ' ' + n.toLocaleString('zh-TW', { maximumFractionDigits: 2 });
+// 以分為單位的金額：整數元不顯示小數，否則固定顯示兩位。
+const cash = c => 'NT$' + (c / 100).toLocaleString('zh-TW', { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 });
+const money = (n, c) => c === 'TWD' ? cash(Math.round(n * 100)) : c + ' ' + n.toLocaleString('zh-TW', { maximumFractionDigits: 2 });
 const today = () => new Date().toLocaleDateString('sv-SE');
 async function copy(text, done) {
   try { await navigator.clipboard.writeText(text); return toast(done); } catch { /* LINE 等內建瀏覽器改用舊方法 */ }
@@ -139,6 +142,25 @@ function pickCover() {
     toast('封面已更新');
   });
 }
+/** 選照片的按鈕：縮小後交給 done。讀不出來時把原因寫在 err。 */
+function photoButton(id, label, err, done, style = '.main') {
+  const up = h('button' + style, { type: 'button', id: id + '-upload', onclick: () => file.click() }, label);
+  const file = h('input', { id: id + '-file', type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
+    const f = file.files[0];
+    file.value = '';
+    if (!f) return;
+    err.textContent = '';
+    up.disabled = true;
+    up.textContent = '處理中…';
+    try { done(await shrink(f)); } catch (e) {
+      console.error(e);
+      err.textContent = '這張照片讀不出來，請換一張 JPG 或 PNG。';
+    }
+    up.disabled = false;
+    up.textContent = label;
+  } });
+  return h('div', { style: 'display:grid' }, up, file);
+}
 /** 選封面的視窗。now 是目前的封面（建立新帳本時為 null）；選定後呼叫 done(cover, 照片內容, 名稱)。 */
 function coverDialog(heading, now, hint, done) {
   const d = openDialog(heading, close => {
@@ -148,23 +170,9 @@ function coverDialog(heading, now, hint, done) {
       done(...picked);
     };
     const err = h('p.err', { role: 'alert' });
-    const file = h('input', { id: 'cover-file', type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
-      const f = file.files[0];
-      file.value = '';
-      if (!f) return;
-      err.textContent = '';
-      up.disabled = true;
-      up.textContent = '處理中…';
-      try { set('u:' + store.newId(8), await shrink(f), '上傳照片'); } catch (e) {
-        console.error(e);
-        err.textContent = '這張照片讀不出來，請換一張 JPG 或 PNG。';
-      }
-      up.disabled = false;
-      up.textContent = '上傳自己的照片';
-    } });
-    const up = h('button.main', { type: 'button', id: 'cover-upload', onclick: () => file.click() }, '上傳自己的照片');
+    const up = photoButton('cover', '上傳自己的照片', err, data => set('u:' + store.newId(8), data, '上傳照片'));
     return h('div.stack', {},
-      up, file, err,
+      up, err,
       h('p.soft', {}, hint),
       h('div.covers', {},
         h('button.plain', { type: 'button', id: 'cover-plain', 'aria-pressed': String(now === ''), onclick: () => set('', null, '黃色') }, h('span', {}, '黃色')),
@@ -200,18 +208,18 @@ function draw() {
 function viewExpenses() {
   const list = live(S.expenses).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
   if (!list.length) return h('div.empty', {}, h('h2', {}, '還沒有支出'), h('p.soft', {}, '有人先付錢了嗎？按下面的按鈕記一筆。'));
-  const total = list.reduce((s, e) => s + computeExpense(e).twd, 0);
+  const total = list.reduce((s, e) => s + computeExpense(e).cents, 0);
   const days = Map.groupBy ? Map.groupBy(list, e => e.date) : list.reduce((m, e) => m.set(e.date, [...(m.get(e.date) || []), e]), new Map());
   return [
-    h('p.soft', {}, `共 ${list.length} 筆，總計 ${twd(total)}`),
+    h('p.soft', {}, `共 ${list.length} 筆，總計 ${cash(total)}`),
     [...days].map(([day, rows]) => h('section', {}, h('h3.day', {}, dayLabel(day)),
       h('ul.list', {}, rows.map(e => {
         const c = computeExpense(e);
         const n = Object.keys(c.shares).length;
         return h('li', {}, h('button.item', { id: 'e-' + e.id, onclick: () => editExpense(e) },
-          h('b', {}, e.title), h('b.num', {}, twd(c.twd)),
+          h('b', {}, e.title), h('b.num', {}, cash(c.cents)),
           h('span.soft', {}, `${e.category ? categoryName(e.category) + '，' : ''}${memberName(e.payer)}先付，${n} 人分`),
-          h('span.soft.num', {}, e.currency === 'TWD' ? (S.me ? `你的份 ${twd(c.shares[S.me] || 0)}` : '') : money(c.total, e.currency))));
+          h('span.soft.num', {}, e.currency === 'TWD' ? (S.me ? `你的份 ${cash(c.shares[S.me] || 0)}` : '') : money(c.total, e.currency))));
       })))),
   ];
 }
@@ -239,13 +247,73 @@ function viewSettle(net) {
         h('button', { onclick: () => store.savePayment(S.id, p.id, { ...p, deleted: true }, { by: S.me, action: 'unpaid', title: `${memberName(p.from)}轉給${memberName(p.to)} ${twd(p.amount)}` }) }, '取消'))))),
     h('section', {}, h('h2', {}, '每個人的帳'),
       h('ul.list', {}, people.map(id => h('li.net', {},
-        h('span', {}, memberName(id), h('br'), h('span.soft.num', {}, `花費 ${twd(spent[id])}`)),
-        h('b.num' + (net[id] > 0 ? '.in' : net[id] < 0 ? '.out' : ''), {}, net[id] > 0 ? `可收 ${twd(net[id])}` : net[id] < 0 ? `要付 ${twd(net[id])}` : '結清'))))));
+        h('span', {}, memberName(id), h('br'), h('span.soft.num', {}, `花費 ${cash(spent[id])}`), h('br'),
+          h('button.small', { id: 'bank-' + id, onclick: () => showBank(id) }, '匯款帳號')),
+        h('b.num' + (net[id] > 0 ? '.in' : net[id] < 0 ? '.out' : ''), {}, net[id] > 0 ? `可收 ${twd(net[id])}` : net[id] < 0 ? `要付 ${twd(net[id])}` : '結清'))))),
+      live(S.expenses).length > 0 && h('p.soft', { style: 'margin-top:12px' }, '每筆支出分攤到小數點後兩位，最後要付的金額無條件進位到整數，所以收款人可能會多收幾元零頭。'));
 }
+/* ---------- 匯款資訊 ---------- */
+function showBank(id) {
+  const name = memberName(id), mine = id === S.me;
+  openDialog(`${name}的匯款帳號`, close => {
+    const box = h('div.stack', {}, h('p.soft', {}, '載入中…'));
+    const edit = old => { close(); editBank(old); };
+    store.loadBank(S.id, id).then(b => {
+      if (!b || (!b.account && !b.qr)) {
+        if (mine) return edit(null);
+        return box.replaceChildren(h('p', {}, `${name}還沒有提供匯款資訊。`), h('p.soft', {}, `請${name}打開這本帳，選擇自己的名字後，到「結算」點自己名下的「匯款帳號」填寫。`));
+      }
+      box.replaceChildren(...[
+        b.account && h('div', {}, h('p.soft', {}, '銀行代號'), h('p.bank.num', {}, b.bank, BANKS[b.bank] && h('span.soft', {}, '　' + BANKS[b.bank]))),
+        b.account && h('div', {}, h('p.soft', {}, '銀行帳號'), h('p.bank.num', { id: 'bank-number' }, b.account)),
+        b.account && h('button.main', { type: 'button', id: 'copy-account', onclick: () => copy(b.account, '已複製帳號') }, '複製帳號'),
+        isPhoto(b.qr) && h('div', {}, h('p.soft', {}, 'QR Code'), h('img.qr', { alt: `${name}的收款 QR Code`, src: b.qr })),
+        h('p.soft', {}, `${b.updatedAt?.toDate().toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) ?? ''} 由${b.by ? memberName(b.by) : '未選名字的人'}更新。轉帳前，請先跟${mine ? '對方' : name}確認帳號。`),
+        mine && h('button', { type: 'button', id: 'edit-bank', onclick: () => edit(b) }, '修改我的匯款資訊'),
+      ].filter(Boolean));
+    }).catch(e => { console.error(e); box.replaceChildren(h('p.err', {}, '讀不到匯款資訊，請確認網路後再試一次。')); });
+    return box;
+  });
+}
+function editBank(old) {
+  const me = S.me;
+  openDialog('我的匯款資訊', close => {
+    let qr = old?.qr || '';
+    const bank = h('input', { id: 'bank-code', value: old?.bank || '', inputMode: 'numeric', maxLength: 3, placeholder: '例如：822', autocomplete: 'off', oninput: () => hint() });
+    bank.setAttribute('list', 'bank-list');
+    const bankName = h('p.soft', { 'aria-live': 'polite' });
+    const hint = () => { bankName.textContent = BANKS[bank.value.trim()] || ''; };
+    const account = h('input', { id: 'bank-account', value: old?.account || '', inputMode: 'numeric', maxLength: 24, placeholder: '只填數字', autocomplete: 'off' });
+    const err = h('p.err', { role: 'alert' }), preview = h('div');
+    const drawQr = () => preview.replaceChildren(...(isPhoto(qr) ? [h('img.qr', { alt: '收款 QR Code 預覽', src: qr }), h('button.danger', { type: 'button', id: 'qr-remove', onclick: () => { qr = ''; drawQr(); } }, '移除 QR Code')] : []));
+    const save = (data, title, done) => {
+      store.saveBank(S.id, me, { ...data, by: me }, { by: me, action: 'bank', title });
+      close();
+      toast(done);
+    };
+    hint();
+    drawQr();
+    return h('div.stack', {},
+      h('p.box', {}, '有這本帳連結的人都看得到這些資訊。請只填收款帳號，不要填密碼或身分證字號。'),
+      h('div', {}, h('label', {}, '銀行代號', bank), h('datalist', { id: 'bank-list' }, Object.entries(BANKS).map(([c, n]) => h('option', { value: c }, n))), bankName),
+      h('label', {}, '銀行帳號', account),
+      h('div.stack', { style: 'gap:8px' }, h('p', { style: 'font-weight:600;font-size:15px' }, '收款 QR Code（可不放）'), preview,
+        photoButton('qr', old?.qr ? '換一張 QR Code' : '上傳 QR Code', err, data => { qr = data; drawQr(); }, '')),
+      err,
+      h('button.main', { type: 'button', id: 'save-bank', onclick: () => {
+        const clean = v => v.replace(/[\s-]/g, '');
+        const data = { bank: clean(bank.value), account: clean(account.value), qr };
+        err.textContent = validateBank(data);
+        if (!err.textContent) save(data, `${memberName(me)}的匯款資訊`, '已儲存匯款資訊');
+      } }, '儲存'),
+      old && h('button.danger', { type: 'button', id: 'clear-bank', onclick: () => save({ bank: '', account: '', qr: '' }, `清除${memberName(me)}的匯款資訊`, '已清除匯款資訊') }, '清除我的匯款資訊'));
+  });
+}
+
 function settleText(moves) {
   const list = live(S.expenses);
-  const total = list.reduce((s, e) => s + computeExpense(e).twd, 0);
-  return [`【${S.ledger.name}】結算`, `共 ${list.length} 筆，總計 ${twd(total)}`, '',
+  const total = list.reduce((s, e) => s + computeExpense(e).cents, 0);
+  return [`【${S.ledger.name}】結算`, `共 ${list.length} 筆，總計 ${cash(total)}`, '',
     ...moves.map(m => `${memberName(m.from)} → ${memberName(m.to)}　${twd(m.amount)}`), '', '明細：', link()].join('\n');
 }
 
@@ -258,16 +326,16 @@ function viewStats() {
   pick.value = who;
   return h('div.stack', {},
     h('label', {}, '看誰的花費', pick),
-    h('p', {}, who ? `${memberName(who)}分攤到 ` : '總花費 ', h('b.num.big', {}, twd(total))),
+    h('p', {}, who ? `${memberName(who)}分攤到 ` : '總花費 ', h('b.num.big', {}, cash(total))),
     rows.length ? h('ul.list', {}, rows.map(r => {
       const open = S.statOpen === r.key;
       const pct = r.amount / total * 100;
       return h('li', {},
         h('button.stat', { id: 'stat-' + (r.key || 'none'), 'aria-expanded': String(open), onclick: () => { S.statOpen = open ? null : r.key; draw(); } },
-          h('b', {}, categoryName(r.key)), h('span.num', {}, h('b', {}, twd(r.amount)), h('span.soft', {}, `　${pct < 1 ? '不到 1' : Math.round(pct)}%`)),
+          h('b', {}, categoryName(r.key)), h('span.num', {}, h('b', {}, cash(r.amount)), h('span.soft', {}, `　${pct < 1 ? '不到 1' : Math.round(pct)}%`)),
           h('span.track', {}, h('span.fill', { style: `width:${r.amount / max * 100}%` }))),
         open && h('ul.list.sub', {}, r.items.map(({ expense: e, amount }) => h('li', {}, h('button.item', { onclick: () => editExpense(e) },
-          h('span', {}, e.title), h('span.num', {}, twd(amount)))))));
+          h('span', {}, e.title), h('span.num', {}, cash(amount)))))));
     })) : h('p.soft', {}, '還沒有花費可以統計。'),
     rows.length > 0 && h('p.soft', {}, '點分類可以看明細，再點明細就能修改分類。'),
     h('button', { id: 'cats', onclick: manageCategories }, '管理分類'));
@@ -319,7 +387,7 @@ function manageCategories() {
   });
 }
 
-const ACTIONS = { ledger: '建立帳本', add: '新增支出', edit: '修改支出', delete: '刪除支出', restore: '復原支出', paid: '標記已轉帳', unpaid: '取消已轉帳', member: '更新成員', category: '更新分類', cover: '更換封面' };
+const ACTIONS = { ledger: '建立帳本', add: '新增支出', edit: '修改支出', delete: '刪除支出', restore: '復原支出', paid: '標記已轉帳', unpaid: '取消已轉帳', member: '更新成員', category: '更新分類', cover: '更換封面', bank: '更新匯款資訊' };
 function viewLogs() {
   return [h('ul.list', {}, S.logs.map(l => {
     const cur = l.before && !l.before.deleted && S.expenses.find(e => e.id === l.eid);
@@ -486,9 +554,9 @@ function editExpense(old) {
     amount.disabled = mode === 'exact';
     const c = computeExpense({ ...e, id });
     if (mode === 'exact') amount.value = c.subtotal ? +c.subtotal.toFixed(2) : '';
-    const ok = Number.isFinite(c.twd) && c.twd > 0;
-    for (const [m, cell] of Object.entries(shareCells)) cell.textContent = ok && c.shares[m] ? twd(c.shares[m]) : '';
-    sumLine.textContent = !ok ? '' : (foreign || e.service || e.discount ? `合計 ${money(c.total, e.currency)}` : '') + (foreign ? `，約 ${twd(c.twd)}` : '');
+    const ok = Number.isFinite(c.cents) && c.cents > 0;
+    for (const [m, cell] of Object.entries(shareCells)) cell.textContent = ok && c.shares[m] ? cash(c.shares[m]) : '';
+    sumLine.textContent = !ok ? '' : (foreign || e.service || e.discount ? `合計 ${money(c.total, e.currency)}` : '') + (foreign ? `，約 ${cash(c.cents)}` : '');
   }
   function drawParts() {
     if (mode !== 'exact' && amount.disabled) amount.disabled = false;
@@ -520,7 +588,7 @@ function editExpense(old) {
       return;
     }
     if (now?.createdAt) e.createdAt = now.createdAt;
-    store.saveExpense(S.id, id, { ...e, rev: (now?.rev || 0) + 1 }, { by: S.me, action: old ? 'edit' : 'add', title: `${e.title} ${twd(computeExpense(e).twd)}`, before: now ? strip(now) : null });
+    store.saveExpense(S.id, id, { ...e, rev: (now?.rev || 0) + 1 }, { by: S.me, action: old ? 'edit' : 'add', title: `${e.title} ${cash(computeExpense(e).cents)}`, before: now ? strip(now) : null });
     local.set('cur.' + S.id, e.currency);
     close();
     toast('已儲存');

@@ -20,7 +20,8 @@ export function allocate(total, weights, seed = '') {
 }
 
 /**
- * 算出一筆支出的原幣總額、台幣總額與每人分攤。
+ * 算出一筆支出的原幣總額、台幣總額（cents）與每人分攤（shares）。
+ * 台幣一律以「分」為單位的整數計算，也就是精確到小數點後兩位，避免浮點誤差。
  * e: { id, amount, rate, payer, mode: 'equal'|'exact'|'shares', parts: {成員: 數值}, service, discount }
  * exact 模式的小計由每人金額加總，不看 amount。
  */
@@ -30,22 +31,39 @@ export function computeExpense(e) {
     ? Object.values(parts).reduce((s, v) => s + v, 0)
     : Number(e.amount) || 0;
   const total = subtotal * (1 + (e.service || 0) / 100) - (e.discount || 0);
-  const twd = round(+(total * e.rate).toFixed(6));
+  const cents = round(+(total * e.rate * 100).toFixed(4));
   const weights = e.mode === 'equal' ? Object.fromEntries(Object.keys(parts).map(k => [k, 1])) : parts;
-  return { subtotal, total, twd, shares: twd > 0 ? allocate(twd, weights, e.id) : {} };
+  return { subtotal, total, cents, shares: cents > 0 ? allocate(cents, weights, e.id) : {} };
 }
 
-/** 每人淨額：正數代表別人該還他，負數代表他該付。 */
+/**
+ * 把以分為單位的淨額變成整數元，總和仍為零。
+ * 要付錢的人無條件進位；多出來的零頭分給收款人，小數較大的人先得。
+ */
+export function roundNet(exact) {
+  const out = {}, creditors = [];
+  let extra = 0;
+  for (const [id, c] of Object.entries(exact)) {
+    if (c < 0) { out[id] = -Math.ceil(-c / 100); extra -= out[id]; }
+    else { out[id] = Math.floor(c / 100); extra -= out[id]; if (c > 0) creditors.push(id); }
+  }
+  creditors.sort((a, b) => exact[b] % 100 - exact[a] % 100 || (a < b ? -1 : 1));
+  for (let i = 0; extra > 0; i++, extra--) out[creditors[i % creditors.length]]++;
+  return out;
+}
+
+/** 每人淨額（整數元）：正數代表別人該還他，負數代表他該付。先把支出進位，再扣掉已轉帳，付清後才不會剩下零頭。 */
 export function balances(memberIds, expenses, payments) {
-  const net = Object.fromEntries(memberIds.map(id => [id, 0]));
+  let net = Object.fromEntries(memberIds.map(id => [id, 0]));
   const add = (id, v) => { net[id] = (net[id] || 0) + v; };
   for (const e of expenses) {
     if (e.deleted) continue;
-    const { twd, shares } = computeExpense(e);
+    const { cents, shares } = computeExpense(e);
     if (!Object.keys(shares).length) continue;
-    add(e.payer, twd);
+    add(e.payer, cents);
     for (const [id, v] of Object.entries(shares)) add(id, -v);
   }
+  net = roundNet(net);
   for (const p of payments) {
     if (p.deleted) continue;
     add(p.from, p.amount);
@@ -54,13 +72,13 @@ export function balances(memberIds, expenses, payments) {
   return net;
 }
 
-/** 各分類的花費，由多到少，未分類（key 為空字串）排最後。person 有值時只算那個人分攤的部分。 */
+/** 各分類的花費（單位：分），由多到少，未分類（key 為空字串）排最後。person 有值時只算那個人分攤的部分。 */
 export function categoryTotals(expenses, person = '') {
   const map = new Map();
   for (const e of expenses) {
     if (e.deleted) continue;
-    const { twd, shares } = computeExpense(e);
-    const amount = person ? shares[person] || 0 : twd;
+    const { cents, shares } = computeExpense(e);
+    const amount = person ? shares[person] || 0 : cents;
     if (!(amount > 0)) continue;
     const key = e.category || '';
     const row = map.get(key) || { key, amount: 0, items: [] };
@@ -132,7 +150,7 @@ export function validateExpense(e) {
     return { equal: '至少要勾選一個人', exact: '請填寫至少一個人的金額', shares: '至少一個人的份數要大於 0' }[e.mode];
   }
   if (!(c.subtotal > 0)) return '請填寫金額';
-  if (!(c.twd > 0)) return '扣掉折扣後，金額要大於 0';
-  if (c.twd > 1e9) return '金額太大了，請再確認一次';
+  if (!(c.cents > 0)) return '扣掉折扣後，金額要大於 0';
+  if (c.cents > 1e11) return '金額太大了，請再確認一次';
   return '';
 }

@@ -253,7 +253,7 @@ async function ownerPage(user) {
   }
   // 先清空底下的資料，最後才刪帳本本身；中途失敗的話帳本還在垃圾桶，可以再按一次。
   async function purge(id) {
-    for (const name of ['expenses', 'payments', 'files', 'logs']) {
+    for (const name of ['expenses', 'payments', 'files', 'banks', 'logs']) {
       for (;;) {
         const snap = await getDocs(query(collection(ledgers, id, name), limit(200)));
         if (snap.empty) break;

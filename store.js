@@ -69,6 +69,12 @@ export function saveCover(id, cover, data, log) {
 }
 export const loadCover = async id => (await getDoc(doc(sub(id, 'files'), 'cover'))).data()?.data;
 
+// 匯款資訊一人一份，點開才讀取，不隨帳本同步。
+export function saveBank(id, mid, data, log) {
+  commit(id, log, b => b.set(doc(sub(id, 'banks'), mid), { ...data, updatedAt: serverTimestamp() }));
+}
+export const loadBank = async (id, mid) => (await getDoc(doc(sub(id, 'banks'), mid))).data({ serverTimestamps: 'estimate' });
+
 export function saveExpense(id, eid, data, log) {
   const { id: _, ...fields } = data;
   commit(id, { ...log, eid }, b =>

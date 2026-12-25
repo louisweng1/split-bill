@@ -95,6 +95,21 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['data'])
           && request.resource.data.data is string && request.resource.data.data.size() <= 600000;
       }
+      // 成員的匯款資訊，文件 ID 是成員 ID。
+      match /banks/{mid} {
+        function validBank() {
+          let d = request.resource.data;
+          return d.keys().hasOnly(['bank', 'account', 'qr', 'by', 'updatedAt'])
+            && d.bank is string && d.bank.matches('([0-9]{3})?')
+            && d.account is string && d.account.matches('([0-9]{8,16})?')
+            && d.qr is string && d.qr.size() <= 600000
+            && d.by is string && d.by.size() <= 20
+            && d.updatedAt == request.time;
+        }
+        allow read: if canRead();
+        allow delete: if canPurge();
+        allow create, update: if canWrite() && mid.size() <= 20 && validBank();
+      }
       // 修改紀錄只能新增，不能竄改；只有永久刪除整本帳時才會一併清掉。
       match /logs/{lid} {
         allow read: if canRead();
