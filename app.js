@@ -350,7 +350,7 @@ function editExpense(old) {
 
   const num = (props) => h('input', { inputMode: 'decimal', autocomplete: 'off', ...props });
   const val = el => el.value.trim() === '' ? 0 : Number(el.value.replace(/[,，\s]/g, ''));
-  const title = h('input', { id: 'x-title', maxLength: 80, value: old?.title ?? '', placeholder: '例如：晚餐、計程車', autocomplete: 'off' });
+  const title = h('input', { id: 'x-title', maxLength: 80, value: old?.title ?? '', placeholder: '例如：水、吐司', autocomplete: 'off' });
   const amount = num({ id: 'x-amount', value: old && mode0 !== 'exact' ? old.amount : '', placeholder: '0' });
   const lastCur = local.get('cur.' + S.id, 'TWD');
   const cur = h('select', { id: 'x-cur' }, Object.entries(CURRENCIES).map(([c, n]) => h('option', { value: c }, `${n} ${c}`)));
@@ -447,7 +447,7 @@ function editExpense(old) {
     h('div.stack', {},
       h('div.amount', {}, h('label', {}, '金額', amount), h('label', {}, '幣別', cur)),
       rateBox,
-      h('label', {}, '花在什麼地方', title),
+      h('label', {}, '品項', title),
       h('div', {}, h('p', { style: 'font-weight:600;font-size:15px;margin-bottom:6px' }, '分類（可不選）'), catBox, catForm),
       h('div.two', {}, h('label', {}, '誰先付的', payer), h('label', {}, '日期', date)),
       h('div', {}, h('p', { style: 'font-weight:600;font-size:15px;margin-bottom:6px' }, '怎麼分'), seg, partBox),

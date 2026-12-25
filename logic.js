@@ -124,7 +124,7 @@ function greedy(people) {
 export function validateExpense(e) {
   const nums = [e.rate, e.service, e.discount, e.mode === 'exact' ? 0 : e.amount, ...Object.values(e.parts || {})];
   if (nums.some(v => !Number.isFinite(v) || v < 0)) return '金額、匯率與份數都要是 0 以上的數字';
-  if (!e.title) return '請填寫這筆花在什麼地方';
+  if (!e.title) return '請填寫品項';
   if (!e.payer) return '請選擇誰先付的';
   if (!(e.rate > 0)) return '請填寫匯率';
   const c = computeExpense(e);
