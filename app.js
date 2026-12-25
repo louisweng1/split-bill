@@ -136,6 +136,24 @@ function syncCover() {
   else if (cover.startsWith('u:')) store.loadCover(S.id).then(d => show(isPhoto(d) ? d : null), () => { if (S === mine) S.coverKey = null; });
   else S.coverEl = null;
 }
+function renameLedger() {
+  openDialog('修改帳本名稱', close => {
+    const input = h('input', { id: 'new-name', maxLength: 60, value: S.ledger.name, autocomplete: 'off', enterKeyHint: 'done' });
+    const err = h('p.err', { role: 'alert' });
+    const save = () => {
+      const name = input.value.trim(), old = S.ledger.name;
+      if (!name) return void (err.textContent = '請輸入帳本名稱');
+      close();
+      if (name === old) return;
+      store.renameLedger(S.id, name, { by: S.me, action: 'rename', title: `「${old}」改為「${name}」` });
+      toast('帳本名稱已更新');
+    };
+    input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save(); } });
+    return h('div.stack', {}, h('label', {}, '帳本名稱', input), err,
+      h('p.soft', {}, '同一本帳的人都會看到新名稱，邀請連結不會變。'),
+      h('button.main', { type: 'button', id: 'save-name', onclick: save }, '儲存'));
+  });
+}
 function pickCover() {
   coverDialog('換封面', S.ledger.cover || '', '有這本帳連結的人都看得到封面，也都能更換。', (cover, photo, title) => {
     store.saveCover(S.id, cover, photo, { by: S.me, action: 'cover', title });
@@ -198,6 +216,7 @@ function draw() {
         h('button.text', { id: 'me', onclick: pickMe }, S.me ? `我是${memberName(S.me)}` : '選擇我是誰'),
         h('button.text', { id: 'members', onclick: manageMembers }, `成員 ${memberIds().length} 人`),
         h('button.text', { id: 'cover', onclick: pickCover }, '換封面'),
+        h('button.text', { id: 'rename', onclick: renameLedger }, '改名稱'),
         S.offline && h('span.soft', {}, '離線中，連上網後會自動同步')),
       h('div.tabs', { role: 'tablist' }, tab('expenses', '支出'), tab('settle', '結算'), tab('stats', '統計'), tab('logs', '紀錄')))),
     h('main.wrap', {}, { expenses: viewExpenses, settle: viewSettle, stats: viewStats, logs: viewLogs }[S.tab](net)),
@@ -397,7 +416,7 @@ function manageCategories() {
   });
 }
 
-const ACTIONS = { ledger: '建立帳本', add: '新增支出', edit: '修改支出', delete: '刪除支出', restore: '復原支出', paid: '標記已轉帳', unpaid: '取消已轉帳', member: '更新成員', category: '更新分類', cover: '更換封面', bank: '更新匯款資訊' };
+const ACTIONS = { ledger: '建立帳本', add: '新增支出', edit: '修改支出', delete: '刪除支出', restore: '復原支出', paid: '標記已轉帳', unpaid: '取消已轉帳', member: '更新成員', category: '更新分類', cover: '更換封面', rename: '修改帳本名稱', bank: '更新匯款資訊' };
 function viewLogs() {
   return [h('ul.list', {}, S.logs.map(l => {
     const cur = l.before && !l.before.deleted && S.expenses.find(e => e.id === l.eid);

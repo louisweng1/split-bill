@@ -61,6 +61,9 @@ export function saveCategory(id, cid, category, log) {
 }
 
 /** cover：'' 為預設黃色、'p:名稱' 為內建照片、'u:版本' 為上傳的照片（內容放在 files/cover）。 */
+export function renameLedger(id, name, log) {
+  commit(id, log, b => b.update(ledgerRef(id), { name }));
+}
 export function saveCover(id, cover, data, log) {
   commit(id, log, b => {
     b.update(ledgerRef(id), { cover });
