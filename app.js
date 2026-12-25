@@ -61,7 +61,7 @@ function parseNames(s) {
   return [...new Set(s.split(/[\s,，、;；]+/).map(x => x.trim().slice(0, 20)).filter(Boolean))];
 }
 function home() {
-  document.title = '一起分帳';
+  document.title = '分帳ㄛ';
   const name = h('input', { id: 'ledger-name', maxLength: 60, placeholder: '例如：東京跨年、週五火鍋', autocomplete: 'off' });
   const names = h('input', { id: 'ledger-members', maxLength: 600, placeholder: '例如：小明 阿華 佳佳', autocomplete: 'off' });
   const err = h('p.err', { role: 'alert' });
@@ -127,7 +127,7 @@ function openLedger(id) {
       if (!S.me) pickMe();
     }
     if (part.ledger) {
-      document.title = S.ledger.name + '｜一起分帳';
+      document.title = S.ledger.name + '｜分帳ㄛ';
       local.set('recent', [{ id, name: S.ledger.name }, ...local.get('recent', []).filter(r => r.id !== id)].slice(0, 12));
     }
     draw();
@@ -143,7 +143,7 @@ function draw() {
   const tab = (key, label) => h('button', { id: 'tab-' + key, role: 'tab', 'aria-selected': String(S.tab === key), onclick: () => { S.tab = key; draw(); } }, label);
   $app.replaceChildren(
     h('header.top', {}, h('div.wrap', {},
-      h('div.row.bar', {}, h('a', { href: '#' }, '一起分帳'), h('button', { id: 'share', onclick: () => copy(`「${S.ledger.name}」一起記帳：\n${link()}`, '已複製，貼到群組就能一起記') }, '複製邀請連結')),
+      h('div.row.bar', {}, h('a', { href: '#' }, '分帳ㄛ'), h('button', { id: 'share', onclick: () => copy(`「${S.ledger.name}」一起記帳：\n${link()}`, '已複製，貼到群組就能一起記') }, '複製邀請連結')),
       h('h1', {}, S.ledger.name),
       S.me && h('p.mine', {}, mine === 0 ? '你目前不用收也不用付' : [mine > 0 ? '你可以收回 ' : '你還要付 ', h('b.num', {}, twd(mine))]),
       h('div.row', {},
