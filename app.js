@@ -48,7 +48,9 @@ function home() {
     const list = parseNames(names.value);
     err.textContent = !name.value.trim() ? '請幫這本帳取個名字' : list.length < 2 ? '至少要有兩個人，名字之間用空格隔開' : list.length > 50 ? '最多 50 個人' : '';
     if (err.textContent) return;
-    location.hash = store.createLedger(name.value.trim(), list);
+    coverDialog('選一張封面', null, '選好就會建立帳本，之後隨時可以再換。', (cover, photo) => {
+      location.hash = store.createLedger(name.value.trim(), list, cover, photo);
+    });
   };
   $app.replaceChildren(
     h('header.top', {}, h('div.wrap.home', {},
@@ -132,12 +134,18 @@ function syncCover() {
   else S.coverEl = null;
 }
 function pickCover() {
-  openDialog('換封面', close => {
-    const now = S.ledger.cover || '';
-    const set = (cover, data, title) => {
-      store.saveCover(S.id, cover, data, { by: S.me, action: 'cover', title });
+  coverDialog('換封面', S.ledger.cover || '', '有這本帳連結的人都看得到封面，也都能更換。', (cover, photo, title) => {
+    store.saveCover(S.id, cover, photo, { by: S.me, action: 'cover', title });
+    toast('封面已更新');
+  });
+}
+/** 選封面的視窗。now 是目前的封面（建立新帳本時為 null）；選定後呼叫 done(cover, 照片內容, 名稱)。 */
+function coverDialog(heading, now, hint, done) {
+  const d = openDialog(heading, close => {
+    const set = (...picked) => {
+      if (!d.open) return; // 照片處理到一半就關掉視窗，視為取消
       close();
-      toast('封面已更新');
+      done(...picked);
     };
     const err = h('p.err', { role: 'alert' });
     const file = h('input', { id: 'cover-file', type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
@@ -157,9 +165,9 @@ function pickCover() {
     const up = h('button.main', { type: 'button', id: 'cover-upload', onclick: () => file.click() }, '上傳自己的照片');
     return h('div.stack', {},
       up, file, err,
-      h('p.soft', {}, '有這本帳連結的人都看得到封面，也都能更換。'),
+      h('p.soft', {}, hint),
       h('div.covers', {},
-        h('button.plain', { type: 'button', 'aria-pressed': String(!now), onclick: () => set('', null, '黃色') }, h('span', {}, '黃色')),
+        h('button.plain', { type: 'button', id: 'cover-plain', 'aria-pressed': String(now === ''), onclick: () => set('', null, '黃色') }, h('span', {}, '黃色')),
         Object.entries(PRESETS).map(([id, name]) => h('button', { type: 'button', id: 'cover-' + id, 'aria-pressed': String(now === 'p:' + id), onclick: () => set('p:' + id, null, name) },
           h('img', { alt: '', src: presetUrl(id, true) }), h('span', {}, name)))),
       h('p.soft', {}, h('a', { href: 'https://github.com/louisweng1/split-bill/blob/main/covers/README.md', target: '_blank', rel: 'noopener', style: 'color:inherit' }, '風景照來源與授權')));

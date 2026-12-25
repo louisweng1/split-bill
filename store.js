@@ -37,11 +37,13 @@ function commit(id, log, fill) {
   batch.commit().catch(onError);
 }
 
-export function createLedger(name, memberNames) {
+export function createLedger(name, memberNames, cover = '', photo = null) {
   const id = newId();
   const members = Object.fromEntries(memberNames.map((n, i) => ['m' + newId(8), { name: n, order: i, removed: false }]));
-  commit(id, { by: '', action: 'ledger', title: name }, b =>
-    b.set(ledgerRef(id), { name, members, createdAt: serverTimestamp() }));
+  commit(id, { by: '', action: 'ledger', title: name }, b => {
+    b.set(ledgerRef(id), { name, members, cover, createdAt: serverTimestamp() });
+    if (photo) b.set(doc(sub(id, 'files'), 'cover'), { data: photo });
+  });
   return id;
 }
 
