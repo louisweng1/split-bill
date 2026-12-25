@@ -357,6 +357,53 @@ function addMemberForm(done, label) {
   input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); add(); } });
   return h('div.stack', {}, h('label', {}, label, input), err, h('button', { type: 'button', onclick: add }, '加入'));
 }
+/** 先把名字排進清單，再一次送出。 */
+function addMembersForm(close) {
+  const pending = [];
+  const input = h('input', { id: 'new-members', maxLength: 600, placeholder: '例如：小美 阿德', autocomplete: 'off', enterKeyHint: 'done' });
+  const err = h('p.err', { role: 'alert' });
+  const chips = h('div.chips');
+  const send = h('button.main', { type: 'button', id: 'send-members', onclick: () => {
+    if (!queue()) return;
+    if (!pending.length) return void (err.textContent = '請先輸入名字');
+    // 清單放著的時候，別人可能已經加了同名的人或把名額用完
+    const taken = pending.filter(exists);
+    if (taken.length) return void (err.textContent = `${taken.join('、')}已經在成員裡了，請先從清單移除`);
+    if (room() < 0) return void (err.textContent = '最多 50 個人，請先從清單移除幾位');
+    const now = Date.now();
+    const added = Object.fromEntries(pending.map((name, i) => ['m' + store.newId(8), { name, order: now + i, removed: false }]));
+    const names = pending.length > 5 ? `${pending.slice(0, 5).join('、')}等 ${pending.length} 人` : pending.join('、');
+    store.addMembers(S.id, added, { by: S.me, action: 'member', title: `加入${names}` });
+    close();
+    toast(`已加入 ${pending.length} 位成員`);
+  } });
+  const exists = name => memberIds().some(id => memberName(id) === name);
+  const room = () => 50 - Object.keys(S.ledger.members).length - pending.length;
+  /** 把輸入框的名字移進清單；有問題時顯示原因並回傳 false。 */
+  function queue() {
+    err.textContent = '';
+    const names = parseNames(input.value);
+    const dup = names.filter(n => exists(n) || pending.includes(n));
+    const fresh = names.filter(n => !dup.includes(n));
+    if (fresh.length > room()) { err.textContent = '最多 50 個人'; return false; }
+    pending.push(...fresh);
+    input.value = dup.join(' ');
+    if (dup.length) err.textContent = `${dup.join('、')}已經有了，不用重複加`;
+    show();
+    return !dup.length;
+  }
+  function show() {
+    chips.replaceChildren(...pending.map(name => h('button', { type: 'button', 'aria-label': `從清單移除${name}`, onclick: () => { pending.splice(pending.indexOf(name), 1); err.textContent = ''; show(); } }, name + '　✕')));
+    send.textContent = pending.length ? `送出 ${pending.length} 位` : '送出';
+  }
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); queue(); } });
+  show();
+  return h('div.stack', {},
+    h('label', {}, '加入新成員', h('div.row', { style: 'flex-wrap:nowrap;margin-top:4px' }, input,
+      h('button', { type: 'button', id: 'queue-member', style: 'flex:none', onclick: () => { queue(); input.focus(); } }, '加到清單'))),
+    h('p.soft', {}, '可以一次輸入好幾個名字，用空格隔開。點清單上的名字可以移除，全部加好後再送出。'),
+    chips, err, send);
+}
 function manageMembers() {
   openDialog('成員', close => h('div.stack', {},
     h('p.soft', {}, '直接改名字就會儲存。移除後不會出現在新的支出，之前的帳會保留。'),
@@ -375,7 +422,7 @@ function manageMembers() {
       const row = h('div.row', { style: 'flex-wrap:nowrap' }, input, remove);
       return row;
     })),
-    addMemberForm(close, '加入新成員')));
+    addMembersForm(close)));
 }
 
 /* ---------- 新增／修改支出 ---------- */

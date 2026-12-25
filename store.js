@@ -51,6 +51,11 @@ export function saveMember(id, mid, member, log) {
   commit(id, log, b => b.update(ledgerRef(id), { ['members.' + mid]: member }));
 }
 
+/** 一次加入多位成員：同時成功或同時失敗。members 是 { 成員 ID: 資料 }。 */
+export function addMembers(id, members, log) {
+  commit(id, log, b => b.update(ledgerRef(id), Object.fromEntries(Object.entries(members).map(([mid, m]) => ['members.' + mid, m]))));
+}
+
 export function saveCategory(id, cid, category, log) {
   commit(id, log, b => b.update(ledgerRef(id), { ['categories.' + cid]: category }));
 }
