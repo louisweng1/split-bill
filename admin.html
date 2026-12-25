@@ -7,12 +7,44 @@
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#ffd21f">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23ffd21f'/><path d='M7 16h18M16 8v.1M16 24v.1' stroke='%23141414' stroke-width='4' stroke-linecap='round'/></svg>">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=ebe8c72fc6">
 </head>
 <body>
-<div id="app"><p class="wait">載入中…</p></div>
+<div id="app"><p class="wait" id="boot">載入中…</p></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript>這個工具需要啟用 JavaScript。</noscript>
-<script type="module" src="admin.js"></script>
+<script type="importmap">{"imports":{"./admin.js":"./admin.js?v=ebe8c72fc6","./app.js":"./app.js?v=ebe8c72fc6","./banks.js":"./banks.js?v=ebe8c72fc6","./covers.js":"./covers.js?v=ebe8c72fc6","./firebase-config.js":"./firebase-config.js?v=ebe8c72fc6","./logic.js":"./logic.js?v=ebe8c72fc6","./rates.js":"./rates.js?v=ebe8c72fc6","./store.js":"./store.js?v=ebe8c72fc6","./ui.js":"./ui.js?v=ebe8c72fc6"}}</script>
+<script>
+// 新舊檔案混用或下載失敗時，畫面會停在「載入中」：先重新下載全部檔案再重整一次，還是不行就顯示說明。
+(function () {
+  var busy = false;
+  function files() {
+    var map = JSON.parse(document.querySelector('script[type=importmap]').textContent).imports;
+    return [location.pathname, document.querySelector('link[rel=stylesheet]').href].concat(Object.keys(map).map(function (k) { return map[k]; }));
+  }
+  function refresh() {
+    busy = true;
+    Promise.all(files().map(function (f) { return fetch(f, { cache: 'reload' }).catch(function () {}); })).then(function () { location.reload(); });
+  }
+  function stuck() {
+    var boot = document.getElementById('boot');
+    if (!boot || busy) return;
+    boot.textContent = '載入失敗，請確認網路後再試一次。';
+    var b = document.createElement('button');
+    b.textContent = '重新載入';
+    b.style.cssText = 'display:block;margin:16px auto';
+    b.onclick = refresh;
+    boot.append(b);
+  }
+  addEventListener('error', function () {
+    if (!document.getElementById('boot') || busy) return;
+    var last = 0;
+    try { last = +sessionStorage.getItem('healed'); sessionStorage.setItem('healed', Date.now()); } catch (e) { last = Date.now(); }
+    if (Date.now() - last > 60000) refresh(); else stuck();
+  }, true);
+  setTimeout(stuck, 15000);
+})();
+</script>
+<script type="module" src="admin.js?v=ebe8c72fc6"></script>
 </body>
 </html>
